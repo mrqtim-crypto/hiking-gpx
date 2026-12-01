@@ -173,6 +173,8 @@ export function buildTrackData(storedTrack) {
   let cumDistM = 0;
   let cumGain = 0;
   let cumLoss = 0;
+  let cumMovingSec = 0;
+  let validTimeSegs = 0;
   let anchorEle = smoothedEle[0];
 
   let minLat = Infinity;
@@ -187,7 +189,8 @@ export function buildTrackData(storedTrack) {
     const p = srcPts[i];
     const ele = smoothedEle[i];
     if (i > 0) {
-      cumDistM += haversineMeters(srcPts[i - 1].lat, srcPts[i - 1].lon, p.lat, p.lon);
+      const segDistM = haversineMeters(srcPts[i - 1].lat, srcPts[i - 1].lon, p.lat, p.lon);
+      cumDistM += segDistM;
       const diff = ele - anchorEle;
       if (diff >= ELEVATION_THRESHOLD_M) {
         cumGain += diff;
@@ -195,6 +198,22 @@ export function buildTrackData(storedTrack) {
       } else if (diff <= -ELEVATION_THRESHOLD_M) {
         cumLoss += -diff;
         anchorEle = ele;
+      }
+
+      // 累加移動時間（濾除超過 8 分鐘的定點休息／紮營時間）
+      const tPrev = srcPts[i - 1].timeMs;
+      const tCurr = p.timeMs;
+      if (Number.isFinite(tPrev) && Number.isFinite(tCurr)) {
+        const dtSec = Math.abs(tCurr - tPrev) / 1000;
+        if (dtSec > 0) {
+          validTimeSegs++;
+          if (dtSec <= 480) {
+            cumMovingSec += dtSec;
+          } else {
+            // 超過 8 分鐘視為休息，僅保留合理移動估算（例如依距離估算最多 120 秒）
+            cumMovingSec += Math.min(120, Math.round(segDistM / 0.8));
+          }
+        }
       }
     }
     if (p.lat < minLat) minLat = p.lat;
@@ -214,13 +233,16 @@ export function buildTrackData(storedTrack) {
       smoothEle: ele,
       distKm: cumDistM / 1000,
       cumGain,
-      cumLoss
+      cumLoss,
+      cumMovingSec
     });
   }
 
   const totalDistKm = cumDistM / 1000;
   const totalGain = Math.round(cumGain);
   const totalLoss = Math.round(cumLoss);
+  const totalMovingSec = Math.round(cumMovingSec);
+  const hasTimeData = validTimeSegs >= Math.max(2, (srcPts.length - 1) * 0.4) && totalMovingSec >= 60;
 
   // 將航點投影到路線里程上，以便在 XY 海拔圖同步標示
   const waypoints = (storedTrack.waypoints || []).map((w) => {
@@ -247,6 +269,8 @@ export function buildTrackData(storedTrack) {
     totalDistKm,
     totalGain,
     totalLoss,
+    totalMovingSec,
+    hasTimeData,
     minEle: Math.floor(minEle),
     maxEle: Math.ceil(maxEle),
     peakPointIndex,
@@ -311,6 +335,7 @@ export function projectPointToTrack(lat, lon, points, startIdx = 0, endIdx = poi
   const ele = pA.ele + bestT * (pB.ele - pA.ele);
   const cumGain = pA.cumGain + bestT * (pB.cumGain - pA.cumGain);
   const cumLoss = pA.cumLoss + bestT * (pB.cumLoss - pA.cumLoss);
+  const cumMovingSec = (pA.cumMovingSec || 0) + bestT * ((pB.cumMovingSec || 0) - (pA.cumMovingSec || 0));
 
   return {
     distanceM: Math.sqrt(bestDistSq),
@@ -320,6 +345,7 @@ export function projectPointToTrack(lat, lon, points, startIdx = 0, endIdx = poi
     ele,
     cumGain,
     cumLoss,
+    cumMovingSec,
     segIdx: bestSegIdx
   };
 }
@@ -330,12 +356,28 @@ export function projectPointToTrack(lat, lon, points, startIdx = 0, endIdx = poi
 export function sampleTrackAtDist(distKm, track) {
   const pts = track.points;
   if (distKm <= 0) {
-    return { lat: pts[0].lat, lon: pts[0].lon, ele: pts[0].ele, distKm: 0, cumGain: 0, cumLoss: 0 };
+    return {
+      lat: pts[0].lat,
+      lon: pts[0].lon,
+      ele: pts[0].ele,
+      distKm: 0,
+      cumGain: 0,
+      cumLoss: 0,
+      cumMovingSec: 0
+    };
   }
   const total = track.totalDistKm;
   if (distKm >= total) {
     const last = pts[pts.length - 1];
-    return { lat: last.lat, lon: last.lon, ele: last.ele, distKm: total, cumGain: last.cumGain, cumLoss: last.cumLoss };
+    return {
+      lat: last.lat,
+      lon: last.lon,
+      ele: last.ele,
+      distKm: total,
+      cumGain: last.cumGain,
+      cumLoss: last.cumLoss,
+      cumMovingSec: last.cumMovingSec || 0
+    };
   }
 
   // 二分搜尋
@@ -358,8 +400,19 @@ export function sampleTrackAtDist(distKm, track) {
     ele: Math.round(a.ele + t * (b.ele - a.ele)),
     distKm,
     cumGain: a.cumGain + t * (b.cumGain - a.cumGain),
-    cumLoss: a.cumLoss + t * (b.cumLoss - a.cumLoss)
+    cumLoss: a.cumLoss + t * (b.cumLoss - a.cumLoss),
+    cumMovingSec: (a.cumMovingSec || 0) + t * ((b.cumMovingSec || 0) - (a.cumMovingSec || 0))
   };
+}
+
+export function formatDurationSec(totalSeconds) {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '0分';
+  const totalMins = Math.round(totalSeconds / 60);
+  if (totalMins <= 0) return '1分內';
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  if (h === 0) return `${m}分`;
+  return `${h}h${String(m).padStart(2, '0')}m`;
 }
 
 /**

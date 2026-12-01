@@ -10,7 +10,8 @@ import {
   sampleTrackAtDist,
   getDemoGpxXml,
   detectSplitCandidates,
-  splitRawTrackByIndices
+  splitRawTrackByIndices,
+  formatDurationSec
 } from './gpx.js';
 import {
   getAllStoredTracks,
@@ -72,6 +73,7 @@ const el = {
   activeTrackBadge: document.getElementById('activeTrackBadge'),
   activeTrackName: document.getElementById('activeTrackName'),
   activeTrackDir: document.getElementById('activeTrackDir'),
+  activeTrackTime: document.getElementById('activeTrackTime'),
 
   pinTooltip: document.getElementById('pinTooltip'),
   pinTooltipText: document.getElementById('pinTooltipText'),
@@ -545,12 +547,26 @@ function updatePinTooltip() {
       deltaDist >= 0 ? pinSample.cumLoss - state.gpsProjection.cumLoss : state.gpsProjection.cumLoss - pinSample.cumLoss
     ));
     const distLabel = deltaDist >= 0 ? `距目前 ${deltaDist.toFixed(1)} km` : `在後方 ${Math.abs(deltaDist).toFixed(1)} km`;
-    el.pinTooltipText.textContent = `${distLabel} · 爬升 +${segGain}m · 下降 -${segLoss}m`;
-    // 橘球上方直接顯示：距離 · 累積爬升/下降
     const shortDist = `${deltaDist >= 0 ? '' : '後'}${Math.abs(deltaDist).toFixed(1)}km`;
-    badgeText = `${shortDist} · +${segGain}/-${segLoss}m`;
+
+    let timeSuffix = '';
+    let shortTimeSuffix = '';
+    if (state.activeTrack.hasTimeData) {
+      const segSec = Math.abs((pinSample.cumMovingSec || 0) - (state.gpsProjection.cumMovingSec || 0));
+      const tStr = formatDurationSec(segSec);
+      timeSuffix = ` · 紀錄約${tStr}`;
+      shortTimeSuffix = ` · ${tStr}`;
+    }
+
+    el.pinTooltipText.textContent = `${distLabel} · 爬升 +${segGain}m · 下降 -${segLoss}m${timeSuffix}`;
+    // 橘球上方直接顯示：距離 · 累積爬升/下降（若有時間資料則附帶紀錄時間）
+    badgeText = `${shortDist} · +${segGain}/-${segLoss}m${shortTimeSuffix}`;
   } else {
-    el.pinTooltipText.textContent = `里程 ${pinSample.distKm.toFixed(1)} km · 海拔 ${pinSample.ele}m`;
+    let timeSuffix = '';
+    if (state.activeTrack.hasTimeData) {
+      timeSuffix = ` · 紀錄約${formatDurationSec(pinSample.cumMovingSec || 0)}`;
+    }
+    el.pinTooltipText.textContent = `里程 ${pinSample.distKm.toFixed(1)} km · 海拔 ${pinSample.ele}m${timeSuffix}`;
   }
 
   const pinObj = { ...pinSample, badgeText };
@@ -675,6 +691,12 @@ function updateActiveTrackBadge() {
   el.activeTrackName.textContent = state.activeTrack.name;
   el.activeTrackDir.textContent = state.activeTrack.reversed ? '反向' : '正向';
   el.activeTrackDir.classList.toggle('reversed', state.activeTrack.reversed);
+  if (state.activeTrack.hasTimeData) {
+    el.activeTrackTime.textContent = `原紀錄 ${formatDurationSec(state.activeTrack.totalMovingSec)}`;
+    el.activeTrackTime.classList.remove('hidden');
+  } else {
+    el.activeTrackTime.classList.add('hidden');
+  }
 }
 
 async function removeTrack(trackId) {
@@ -732,13 +754,14 @@ async function renderTrackList() {
       }
     }
 
+    const timeLabel = built.hasTimeData ? ` · 原紀錄移動 ${formatDurationSec(built.totalMovingSec)}` : '';
     const card = document.createElement('div');
     card.className = `track-card ${isActive ? 'active' : ''}`;
     card.innerHTML = `
       <div class="track-card-top">
         <div>
           <div class="track-name">${escapeHtml(built.name)}</div>
-          <div class="track-stats">${built.totalDistKm.toFixed(1)} km · 爬升 +${built.totalGain}m · 下降 -${built.totalLoss}m</div>
+          <div class="track-stats">${built.totalDistKm.toFixed(1)} km · 爬升 +${built.totalGain}m · 下降 -${built.totalLoss}m${timeLabel}</div>
           <div class="track-tile-status">${tileStatusText}</div>
         </div>
         <span class="dir-tag ${built.reversed ? 'reversed' : ''}">${built.reversed ? '反向' : '正向'}</span>

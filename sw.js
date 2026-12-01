@@ -1,4 +1,4 @@
-const APP_CACHE = 'hiking-gpx-app-v29';
+const APP_CACHE = 'hiking-gpx-app-v30';
 const TILE_CACHE = 'rudy-tiles-v1';
 const DEM_CACHE = 'dem-tiles-v1';
 
