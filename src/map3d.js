@@ -4,9 +4,39 @@
  */
 
 import { projectPointToTrack } from './gpx.js';
+import { detectRegion, RUDY_TILE_URL, GSI_TILE_URL, OSM_TOPO_URL, DEM_TILE_URL } from './storage.js';
 
-const RUDY_TILE_URL = 'https://tile.happyman.idv.tw/map/rudy/{z}/{x}/{y}.png';
-const DEM_TILE_URL = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
+const MAPLIBRE_CSS = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';
+const MAPLIBRE_JS = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+
+let mapLibreLoadPromise = null;
+
+function ensureMapLibreLoaded() {
+  if (window.maplibregl) return Promise.resolve();
+  if (mapLibreLoadPromise) return mapLibreLoadPromise;
+
+  mapLibreLoadPromise = new Promise((resolve, reject) => {
+    if (!document.querySelector(`link[href="${MAPLIBRE_CSS}"]`)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = MAPLIBRE_CSS;
+      document.head.appendChild(link);
+    }
+
+    const script = document.createElement('script');
+    script.src = MAPLIBRE_JS;
+    script.onload = () => {
+      if (window.maplibregl) resolve();
+      else reject(new Error('3D 引擎初始化失敗'));
+    };
+    script.onerror = () => {
+      mapLibreLoadPromise = null;
+      reject(new Error('離線且尚未快取 3D 引擎，請在有網路時先開過一次 3D 模式'));
+    };
+    document.head.appendChild(script);
+  });
+  return mapLibreLoadPromise;
+}
 
 export class Map3DController {
   constructor(container, callbacks = {}) {
@@ -22,11 +52,12 @@ export class Map3DController {
     this.pin = null;
   }
 
-  init({ centerLat, centerLon, zoom, track, showRudyMap, gps, heading, pin }) {
-    if (!window.maplibregl) {
-      throw new Error('3D 地圖引擎尚未載入完成（請確認網路連線後再試）');
-    }
+  async init({ centerLat, centerLon, zoom, track, showRudyMap, gps, heading, pin }) {
+    await ensureMapLibreLoaded();
     this.destroy();
+
+    const region = detectRegion(centerLat, centerLon);
+    const topoUrl = region === 'japan' ? GSI_TILE_URL : region === 'global' ? OSM_TOPO_URL : RUDY_TILE_URL;
 
     this.track = track;
     this.showRudyMap = Boolean(showRudyMap);
@@ -47,7 +78,7 @@ export class Map3DController {
         },
         rudy: {
           type: 'raster',
-          tiles: [RUDY_TILE_URL],
+          tiles: [topoUrl],
           tileSize: 256,
           maxzoom: 17
         }

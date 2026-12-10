@@ -9,7 +9,22 @@ const STORE_META = 'meta';
 export const TILE_CACHE_NAME = 'rudy-tiles-v1';
 export const DEM_CACHE_NAME = 'dem-tiles-v1';
 export const RUDY_TILE_URL = 'https://tile.happyman.idv.tw/map/rudy/{z}/{x}/{y}.png';
+export const GSI_TILE_URL = 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png';
+export const OSM_TOPO_URL = 'https://tile.opentopomap.org/{z}/{x}/{y}.png';
 export const DEM_TILE_URL = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
+
+/**
+ * 依經緯度自動判斷所屬山區圖資：taiwan (魯地圖) | japan (國土地理院 GSI) | global (OpenTopoMap)
+ */
+export function detectRegion(lat, lon) {
+  if (lat >= 21.5 && lat <= 25.5 && lon >= 119.3 && lon <= 122.2) {
+    return 'taiwan';
+  }
+  if (lat >= 24.0 && lat <= 46.0 && lon >= 122.5 && lon <= 146.0) {
+    return 'japan';
+  }
+  return 'global';
+}
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -86,8 +101,9 @@ export function latLonToTile(lat, lon, z) {
   };
 }
 
-export function formatTileUrl(z, x, y) {
-  return RUDY_TILE_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+export function formatTileUrl(z, x, y, region = 'taiwan') {
+  const tpl = region === 'japan' ? GSI_TILE_URL : region === 'global' ? OSM_TOPO_URL : RUDY_TILE_URL;
+  return tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 }
 
 export function formatDemUrl(z, x, y) {
@@ -115,6 +131,8 @@ export function computeBoundingBoxTiles(points, paddingKm = 2.0) {
   }
 
   const midLat = (minLat + maxLat) / 2;
+  const midLon = (minLon + maxLon) / 2;
+  const region = detectRegion(midLat, midLon);
   const cosMid = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
   const dLat = paddingKm / 111.32;
   const dLon = paddingKm / (111.32 * cosMid);
@@ -144,7 +162,7 @@ export function computeBoundingBoxTiles(points, paddingKm = 2.0) {
     const botRight = latLonToTile(padMinLat, padMaxLon, z);
     for (let x = topLeft.x; x <= botRight.x; x++) {
       for (let y = topLeft.y; y <= botRight.y; y++) {
-        urlSet.add(formatTileUrl(z, x, y));
+        urlSet.add(formatTileUrl(z, x, y, region));
         if (urlSet.size >= MAX_TILES) return Array.from(urlSet);
       }
     }
@@ -162,7 +180,7 @@ export function computeBoundingBoxTiles(points, paddingKm = 2.0) {
       const br = latLonToTile(Math.max(-85, p.lat - bLat), Math.min(180, p.lon + bLon), z);
       for (let x = tl.x; x <= br.x; x++) {
         for (let y = tl.y; y <= br.y; y++) {
-          urlSet.add(formatTileUrl(z, x, y));
+          urlSet.add(formatTileUrl(z, x, y, region));
           if (urlSet.size >= MAX_TILES) return;
         }
       }
@@ -173,7 +191,7 @@ export function computeBoundingBoxTiles(points, paddingKm = 2.0) {
     const br = latLonToTile(Math.max(-85, last.lat - bLat), Math.min(180, last.lon + bLon), z);
     for (let x = tl.x; x <= br.x; x++) {
       for (let y = tl.y; y <= br.y; y++) {
-        urlSet.add(formatTileUrl(z, x, y));
+        urlSet.add(formatTileUrl(z, x, y, region));
         if (urlSet.size >= MAX_TILES) return;
       }
     }

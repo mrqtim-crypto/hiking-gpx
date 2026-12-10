@@ -20,7 +20,8 @@ import {
   setMeta,
   downloadTilesForTrack,
   deleteTrackAndUnusedTiles,
-  getStorageUsageSummary
+  getStorageUsageSummary,
+  detectRegion
 } from './storage.js';
 import { MapCanvasController } from './mapCanvas.js';
 import { Map3DController } from './map3d.js';
@@ -59,6 +60,7 @@ const el = {
 
   btnTrackList: document.getElementById('btnTrackList'),
   btnRudyMap: document.getElementById('btnRudyMap'),
+  btnRudyMapText: document.getElementById('btnRudyMapText'),
   btn3DMap: document.getElementById('btn3DMap'),
   map3dContainer: document.getElementById('map3dContainer'),
   btnProjMode: document.getElementById('btnProjMode'),
@@ -128,6 +130,9 @@ const eleCtrl = new ElevationCanvasController(document.getElementById('elevation
 
 async function init() {
   registerServiceWorker();
+  if (navigator.storage && typeof navigator.storage.persist === 'function') {
+    navigator.storage.persist().catch(() => {});
+  }
   bindUiEvents();
 
   window.addEventListener('resize', () => {
@@ -691,6 +696,12 @@ function updateActiveTrackBadge() {
   el.activeTrackName.textContent = state.activeTrack.name;
   el.activeTrackDir.textContent = state.activeTrack.reversed ? '反向' : '正向';
   el.activeTrackDir.classList.toggle('reversed', state.activeTrack.reversed);
+
+  const midLat = (state.activeTrack.bounds.minLat + state.activeTrack.bounds.maxLat) / 2;
+  const midLon = (state.activeTrack.bounds.minLon + state.activeTrack.bounds.maxLon) / 2;
+  const region = detectRegion(midLat, midLon);
+  el.btnRudyMapText.textContent = region === 'japan' ? '日本地形' : region === 'global' ? '地形圖' : '魯地圖';
+
   if (state.activeTrack.hasTimeData) {
     el.activeTrackTime.textContent = `原紀錄 ${formatDurationSec(state.activeTrack.totalMovingSec)}`;
     el.activeTrackTime.classList.remove('hidden');
@@ -826,11 +837,12 @@ function openWaypointModal(wpt) {
   el.wptModal.classList.remove('hidden');
 }
 
-function toggle3DMode() {
+async function toggle3DMode() {
   if (!state.is3DMode) {
     try {
+      el.btn3DMap.disabled = true;
       el.map3dContainer.classList.remove('hidden');
-      map3dCtrl.init({
+      await map3dCtrl.init({
         centerLat: mapCtrl.centerLat,
         centerLon: mapCtrl.centerLon,
         zoom: mapCtrl.zoom,
@@ -845,6 +857,8 @@ function toggle3DMode() {
     } catch (err) {
       el.map3dContainer.classList.add('hidden');
       alert(err.message || '無法啟動 3D 地形模式');
+    } finally {
+      el.btn3DMap.disabled = false;
     }
   } else {
     const view = map3dCtrl.getViewState();
