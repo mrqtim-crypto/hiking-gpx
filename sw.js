@@ -1,4 +1,4 @@
-const APP_CACHE = 'hiking-gpx-app-v31';
+const APP_CACHE = 'hiking-gpx-app-v32';
 const TILE_CACHE = 'rudy-tiles-v1';
 const DEM_CACHE = 'dem-tiles-v1';
 
@@ -107,14 +107,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App Shell 靜態資源：Cache First（離線飛航模式秒開）
+  // App Shell 靜態資源：Cache First（絕對確保回傳合法 Response，不使用 Promise || 串接）
   if (url.startsWith(self.location.origin)) {
     event.respondWith(
-      caches.open(APP_CACHE).then((cache) =>
-        cache.match(event.request, { ignoreSearch: true }).then(
-          (cached) => cached || caches.match(event.request) || fetch(event.request).catch(() => new Response('', { status: 404 }))
-        )
-      )
+      caches.open(APP_CACHE).then(async (cache) => {
+        const c1 = await cache.match(event.request, { ignoreSearch: true });
+        if (c1) return c1;
+        const c2 = await caches.match(event.request);
+        if (c2) return c2;
+        return fetch(event.request).catch(() => new Response('', { status: 404 }));
+      })
     );
   }
 });
